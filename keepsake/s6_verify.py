@@ -8,14 +8,15 @@ import os
 import random
 
 from .common import (base_parser, make_ctx, run_main, ExifPool, check_exiftool, sha256_file, sha256_tail, fold,
-                     motion_tail_length, file_gps, is_junk, is_json, now_stamp, PENDING_DIR, META_DIR)
+                     motion_tail, file_gps, is_junk, is_json, now_stamp, PENDING_DIR, META_DIR)
 from .s2_albums import kept_albums
 from .s5_organize import month_folder
 
 STEP = "6-verify"
 TAGS = ["ImageDataHash", "ExifIFD:DateTimeOriginal", "QuickTime:CreateDate", "Composite:GPSLatitude",
         "Composite:GPSLongitude", "XMP-dc:Description", "XMP-iptcExt:PersonInImage", "XMP-xmp:Rating", "XMP-dc:Subject",
-        "XMP-GContainer:DirectoryItemSemantic", "XMP-GContainer:DirectoryItemLength", "XMP-GCamera:MicroVideoOffset"]
+        "XMP-GContainer:DirectoryItemSemantic", "XMP-GContainer:DirectoryItemLength", "XMP-GCamera:MicroVideoOffset",
+        "XMP-GCamera:MotionPhoto", "XMP-GCamera:MicroVideo"]
 
 
 def as_list(v):
@@ -122,7 +123,7 @@ def run(ctx, quick=False, sample=None):
         for b in check_written(d, info.get("written") or []):
             out.append(("Metadata", g["dest_relpath"], b))
         if g["trailer_hash"] and not quick:
-            ln = motion_tail_length(d)
+            ln = motion_tail(et, p, d)
             if not ln or sha256_tail(p, ln) != g["trailer_hash"]:
                 out.append(("Special content", g["dest_relpath"], "motion photo video missing or changed"))
         return out

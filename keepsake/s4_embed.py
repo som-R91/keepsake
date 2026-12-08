@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 
 from .common import (base_parser, make_ctx, run_main, ExifPool, check_exiftool, WRITABLE_PHOTO, WRITABLE_VIDEO,
-                     motion_tail_length, sha256_tail, fmt_offset, parse_offset, exif_str, file_gps, human_size)
+                     motion_tail, sha256_tail, fmt_offset, parse_offset, exif_str, file_gps, human_size)
 from .s2_albums import kept_albums
 from .s3_conflicts import decisions
 
@@ -161,7 +161,7 @@ def process(ctx, pool, m, dec, album_names, tz, keep_backups):
     if not data:
         return {"status": "failed", "info": f"could not read: {err.strip()[:200]}"}
     before = data[0]
-    tail_len = motion_tail_length(before)
+    tail_len = motion_tail(et, path, before)
     tail_before = sha256_tail(path, tail_len) if tail_len else None
     writes, expect, has_json = plan_writes(m, before, ctx, dec, album_names, tz)
     hb = before.get("File:ImageDataHash") or before.get("ImageDataHash")
@@ -202,7 +202,7 @@ def process(ctx, pool, m, dec, album_names, tz, keep_backups):
         if hb and ha != hb:
             problems.append("picture or video data changed")
         if tail_before:
-            tl2 = motion_tail_length(after) or tail_len
+            tl2 = motion_tail(et, path, after) or tail_len
             if sha256_tail(path, tl2) != tail_before:
                 problems.append("motion photo video changed")
         written = {t.rstrip("+#") for t, _ in writes}

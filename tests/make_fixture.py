@@ -15,7 +15,11 @@ for d in ["Photos from 2025", "Photos from 2024", "Trip to Vermont", "Shared stu
 
 
 def run(*a):
-    subprocess.run(a, check=True, capture_output=True)
+    r = subprocess.run(a, capture_output=True, text=True)
+    # exiftool exits 0 when it skips a tag it doesn't know and writes the rest,
+    # so a warning must stop the fixture or tests fail far from the cause.
+    if r.returncode != 0 or (a[0] == "exiftool" and "Warning" in r.stderr):
+        raise SystemExit(f"fixture command failed: {' '.join(map(str, a))}\n{r.stdout}{r.stderr}")
 
 
 def jpg(path, color="red", size="640x480"):
@@ -60,13 +64,22 @@ mp4(y25 / "IMG_1306_MP.MP4", 1)
 mot = y25 / "PXL_20250510_194107233.MP.jpg"; jpg(mot, "purple")
 mp4(root / "tail.mp4", 1)
 tail = (root / "tail.mp4").read_bytes()
-run("exiftool", "-overwrite_original", "-XMP-GCamera:MotionPhoto=1", "-XMP-GCamera:MotionPhotoVersion=1",
-    "-XMP-GCamera:MotionPhotoPresentationTimestampUs=0",
-    "-XMP-GContainer:DirectoryItemSemantic=Primary", "-XMP-GContainer:DirectoryItemMime=image/jpeg",
-    "-XMP-GContainer:DirectoryItemLength=0",
-    "-XMP-GContainer:DirectoryItemSemantic+=MotionPhoto", "-XMP-GContainer:DirectoryItemMime+=video/mp4",
-    f"-XMP-GContainer:DirectoryItemLength+={len(tail)}",
-    "-DateTimeOriginal=2025:05:10 15:41:07", "-OffsetTimeOriginal=-04:00", str(mot))
+# The XMP is written as a raw packet laid out like a Pixel's, so it does not depend
+# on which Google namespaces this exiftool knows (GContainer tags need 12.87+).
+(root / "motion.xmp").write_text(
+    '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+    '<rdf:Description rdf:about="" xmlns:GCamera="http://ns.google.com/photos/1.0/camera/"'
+    ' xmlns:Container="http://ns.google.com/photos/1.0/container/"'
+    ' xmlns:Item="http://ns.google.com/photos/1.0/container/item/"'
+    ' GCamera:MotionPhoto="1" GCamera:MotionPhotoVersion="1" GCamera:MotionPhotoPresentationTimestampUs="0">'
+    '<Container:Directory><rdf:Seq>'
+    '<rdf:li rdf:parseType="Resource"><Container:Item Item:Mime="image/jpeg" Item:Semantic="Primary"'
+    ' Item:Length="0" Item:Padding="0"/></rdf:li>'
+    '<rdf:li rdf:parseType="Resource"><Container:Item Item:Mime="video/mp4" Item:Semantic="MotionPhoto"'
+    f' Item:Length="{len(tail)}" Item:Padding="0"/></rdf:li>'
+    '</rdf:Seq></Container:Directory></rdf:Description></rdf:RDF></x:xmpmeta>')
+run("exiftool", "-overwrite_original", f"-XMP<={root / 'motion.xmp'}", str(mot))
+run("exiftool", "-overwrite_original", "-DateTimeOriginal=2025:05:10 15:41:07", "-OffsetTimeOriginal=-04:00", str(mot))
 with open(mot, "ab") as f:
     f.write(tail)
 side(mot, 1746906067, 45.4215, -75.6972)
@@ -96,4 +109,5 @@ e = lib / "Archive" / "IMG_5000.jpg"; jpg(e, "pink"); side(e, 1730000000)
 (y25 / "._IMG_0001.jpg").write_bytes(b"\0" * 4096)
 (lib / "shared_album_comments.json").write_text(json.dumps({"sharedAlbumComments": []}))
 (root / "tail.mp4").unlink()
+(root / "motion.xmp").unlink()
 print("fixture at", lib)
