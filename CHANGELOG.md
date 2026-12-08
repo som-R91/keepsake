@@ -11,3 +11,4 @@ First version.
 - Per-file checks after every metadata write, with automatic restore on failure.
 - Space review and per-file choice (copy, none, alias, shortcut) for photos in several albums.
 - End-to-end tests on a generated fake Takeout library.
+- Motion photo video checks read the Google container from the raw XMP when needed, so they work with exiftool 12.60 to 12.86, which don't name those tags `XMP-GContainer`. The test fixture writes a Pixel-style XMP packet and stops on any exiftool warning.

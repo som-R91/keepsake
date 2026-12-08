@@ -568,6 +568,9 @@ class ExifPool:
             et.close()
 
 
+MIN_EXIFTOOL = 12.60
+
+
 def check_exiftool(exe: str) -> str:
     et = ExifTool(exe)
     try:
@@ -575,8 +578,8 @@ def check_exiftool(exe: str) -> str:
     finally:
         et.close()
     try:
-        if float(v) < 12.60:
-            raise SystemExit(f"exiftool {v} is too old; version 12.60 or later is needed.")
+        if float(v) < MIN_EXIFTOOL:
+            raise SystemExit(f"exiftool {v} is too old; version {MIN_EXIFTOOL:.2f} or later is needed.")
     except ValueError:
         pass
     return v
@@ -645,28 +648,81 @@ def file_gps(d: dict):
     return lat, lon, alt
 
 
+GCONTAINER_NS = "http://ns.google.com/photos/1.0/container/"
+GITEM_NS = "http://ns.google.com/photos/1.0/container/item/"
+MOTION_HINTS = ("XMP-GCamera:MotionPhoto", "XMP-GCamera:MicroVideo", "XMP-GCamera:MicroVideoOffset")
+
+
+def _sum_secondary(items) -> int | None:
+    """Total length of the non-Primary items of a Google container directory."""
+    total = 0
+    for sem, ln in items:
+        if sem != "Primary":
+            try:
+                total += int(ln)
+            except (TypeError, ValueError):
+                pass
+    return total or None
+
+
+def container_tail_length(xmp: bytes) -> int | None:
+    """Video length from the Google container directory in a raw XMP packet, found by namespace.
+
+    Works with any exiftool version: before 12.87 exiftool does not know the
+    container namespace, names its tags XMP-Container:* and reports only the
+    first list item when flattened, so the tag names can't be relied on."""
+    import xml.etree.ElementTree as ET
+    start = xmp.find(b"<x:xmpmeta")
+    end = xmp.rfind(b"</x:xmpmeta>")
+    if start < 0 or end < 0:
+        return None
+    try:
+        root = ET.fromstring(xmp[start:end + len(b"</x:xmpmeta>")])
+    except ET.ParseError:
+        return None
+    items = []
+    for el in root.iter("{%s}Item" % GCONTAINER_NS):
+        def val(name):
+            v = el.get("{%s}%s" % (GITEM_NS, name))
+            if v is None:
+                child = el.find("{%s}%s" % (GITEM_NS, name))
+                v = child.text if child is not None else None
+            return v
+        items.append((val("Semantic"), val("Length")))
+    return _sum_secondary(items)
+
+
 def motion_tail_length(d: dict):
-    """Length of the video stored after the picture in a motion photo, or None."""
-    sem = d.get("XMP-GContainer:DirectoryItemSemantic") or d.get("XMP-GContainer:ContainerDirectory")
+    """Length of the video stored after the picture in a motion photo, or None.
+
+    Reads the flat tags exiftool 12.87+ gives. Use motion_tail() when the file
+    is at hand: it also works with older exiftool."""
+    sem = d.get("XMP-GContainer:DirectoryItemSemantic")
     lengths = d.get("XMP-GContainer:DirectoryItemLength")
     if isinstance(sem, list) and isinstance(lengths, list) and len(sem) == len(lengths):
-        total = 0
-        for s, ln in zip(sem, lengths):
-            if s != "Primary":
-                try:
-                    total += int(ln)
-                except (TypeError, ValueError):
-                    pass
-        if total > 0:
+        total = _sum_secondary(zip(sem, lengths))
+        if total:
             return total
-    for key in ("XMP-GCamera:MicroVideoOffset",):
-        v = d.get(key)
-        try:
-            if v and int(v) > 0:
-                return int(v)
-        except (TypeError, ValueError):
-            pass
+    v = d.get("XMP-GCamera:MicroVideoOffset")
+    try:
+        if v and int(v) > 0:
+            return int(v)
+    except (TypeError, ValueError):
+        pass
     return None
+
+
+def motion_tail(et, path, d: dict):
+    """motion_tail_length(d), falling back to the raw XMP packet when the file looks
+    like a motion photo but the flat tags don't give a length."""
+    n = motion_tail_length(d)
+    if n:
+        return n
+    if not any(d.get(k) for k in MOTION_HINTS) and not any(
+            k.startswith(("XMP-GContainer:", "XMP-Container:")) for k in d):
+        return None
+    out, _ = et.run(["-b", "-XMP", str(path)])
+    return container_tail_length(out)
 
 
 # ----------------------------------------------------------------------------
